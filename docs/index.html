@@ -28,13 +28,12 @@ main{position:relative;min-height:0}#map{height:100%}
 <body>
 <aside>
 <h1>透析院所地圖工具</h1>
-<h2>抓取與下載</h2>
-<button id="run">更新院所資料</button>
+<h2>篩選與下載</h2>
 <p id="status" role="status"></p>
 <label>縣市(Ctrl可複選)<select id="city" multiple></select></label>
 <label>行政區(不選代表全部)<select id="dist" multiple></select></label>
-<button id="dl" disabled>下載CSV</button>
-<h2>匯入KML</h2>
+<button id="dl" disabled>下載 CSV</button>
+<h2>匯入 KML</h2>
 <label><input id="kml" type="file" accept=".kml" multiple></label>
 <p id="mapStatus" role="status">選擇KML檔</p>
 </aside>
@@ -64,7 +63,7 @@ function refresh(){
 function count(){
   const n = filtered().length;
   $('dl').disabled = !n;
-  $('status').textContent = rows.length ? `共 ${rows.length} 筆，已選 ${n} 筆` : '尚無資料，請先更新。';
+  $('status').textContent = rows.length ? `共 ${rows.length} 筆，已選 ${n} 筆` : '尚無資料。';
 }
 function setData(data){
   rows = data;
@@ -73,18 +72,6 @@ function setData(data){
 }
 $('city').onchange = refresh;
 $('dist').onchange = count;
-
-$('run').onclick = async () => {
-  $('run').disabled = true;
-  $('status').textContent = '更新中，可能需要幾分鐘…';
-  try{
-    const res = await fetch('/api/scrape', {method:'POST', headers:{'X-Requested-With':'tsn'}});
-    const body = await res.json();
-    if(!res.ok) throw new Error(body.error);
-    setData(body);
-  }catch(e){ $('status').textContent = '更新失敗：' + e.message; }
-  $('run').disabled = false;
-};
 
 $('dl').onclick = () => {
   const q = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g,'""') + '"';
@@ -263,8 +250,8 @@ $('shot').onclick = () => {
   });
 };
 
-fetch('/api/data').then(r => r.json()).then(setData)
-  .catch(() => $('status').textContent = '無法連到後端，請用 python app.py 開啟網站。');
+fetch('institutes.json').then(r => { if(!r.ok) throw 0; return r.json(); }).then(setData)
+  .catch(() => $('status').textContent = '讀取不到 institutes.json，資料可能尚未產生');
 </script>
 </body>
 </html>

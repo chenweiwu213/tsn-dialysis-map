@@ -12,23 +12,26 @@
   - 標籤自動避開星星與其他標籤，放不下的會隱藏
 - 篩選區可收起，地圖可下載目前畫面的 PNG 截圖
 
-## 快速開始
+## 使用方式
 
-需要 Python 3.9 以上。
+直接開啟網站：<你的 GitHub Pages 網址>
+
+資料每月自動更新。要在本機更新：
 
 ```bash
 pip install -r requirements.txt
-python app.py
+python tsn_scraper.py
+python -m http.server -d docs
 ```
 
-開啟 <http://127.0.0.1:5000>，按「更新院所資料」（需要幾分鐘）。
+然後開啟 <http://localhost:8000>。
 
 ## 專案結構
 
 ```
-app.py            Flask 後端：提供網頁、讀取資料、執行爬蟲
-tsn_scraper.py    爬蟲，輸出 institutes.json 與 institutes.csv
-static/index.html 前端（Leaflet + OpenStreetMap）
+.github/workflows/  自動更新設定
+tsn_scraper.py      爬蟲，輸出 institutes.json 與 institutes.csv
+docs/index.html     前端（Leaflet + OpenStreetMap）
 ```
 
 ## 注意事項

@@ -1,4 +1,4 @@
-"""抓取台灣腎臟醫學會透析院所(機構名稱、地址)
+"""抓取台灣腎臟醫學會透析院所（機構名稱、地址）
 安裝: pip install requests beautifulsoup4
 執行: python tsn_scraper.py
 """
@@ -6,10 +6,12 @@ import csv
 import json
 import re
 import time
+from pathlib import Path
 
 import requests
 from bs4 import BeautifulSoup
 
+OUT = Path(__file__).parent / "docs"
 URL = "https://www.tsn.org.tw/hemodialysis_search.html"
 CITIES = ("臺北市 基隆市 新北市 宜蘭縣 新竹市 新竹縣 桃園市 苗栗縣 臺中市 彰化縣 南投縣 "
           "嘉義市 嘉義縣 雲林縣 臺南市 高雄市 澎湖縣 金門縣 屏東縣 臺東縣 花蓮縣 連江縣 桃園縣").split()
@@ -61,9 +63,10 @@ def main():
         raise SystemExit(f"只抓到 {len(found)} 筆，請檢查網頁結構，未寫入檔案")
 
     rows = list(found.values())
-    with open("institutes.json", "w", encoding="utf-8") as f:
+    OUT.mkdir(exist_ok=True)
+    with open(OUT / "institutes.json", "w", encoding="utf-8") as f:
         json.dump(rows, f, ensure_ascii=False, indent=2)
-    with open("institutes.csv", "w", encoding="utf-8-sig", newline="") as f:
+    with open(OUT / "institutes.csv", "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=rows[0].keys())
         writer.writeheader()
         writer.writerows(rows)

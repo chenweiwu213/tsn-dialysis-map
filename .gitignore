@@ -5,6 +5,3 @@ venv/
 .vscode/
 .idea/
 .DS_Store
-# 爬蟲產生的資料，每次執行都會重新產生
-institutes.json
-institutes.csv
