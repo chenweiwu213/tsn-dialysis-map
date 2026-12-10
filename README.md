@@ -16,7 +16,7 @@
 
 直接開啟網站：<你的 GitHub Pages 網址>
 
-資料每月自動更新。要在本機更新：
+資料每週自動更新。要在本機更新：
 
 ```bash
 pip install -r requirements.txt

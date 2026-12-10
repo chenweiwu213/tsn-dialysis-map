@@ -1,9 +1,7 @@
 name: Update data
 
 on:
-  schedule:
-    - cron: "0 2 1 * *"   # 每月 1 日 02:00 (UTC)
-  workflow_dispatch:       # 可在 Actions 頁面手動執行
+  workflow_dispatch:   # 由 cron-job.org 每週觸發，也可手動執行
 
 permissions:
   contents: write
