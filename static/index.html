@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>透析院所地圖工具</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--ink:#17343b;--water:#1d6f78;--bg:#f3f8f8;--line:#c5dadc}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--ink);background:var(--bg);display:grid;grid-template-columns:360px 1fr;height:100vh}
+body.collapsed{grid-template-columns:1fr}body.collapsed aside{display:none}
+aside{overflow:auto;padding:20px;border-right:1px solid var(--line)}
+h1{font-size:22px;margin:0 0 16px}h2{font-size:16px;margin:24px 0 8px}
+button{background:var(--water);color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer;font:inherit}
+button:disabled{opacity:.5;cursor:default}
+select,input{width:100%;font:inherit;margin:4px 0 10px}select{height:150px}
+main{position:relative;min-height:0}#map{height:100%}
+.tools{position:absolute;top:10px;right:10px;z-index:1000;display:flex;gap:8px}
+.tools button{box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.star{background:none;border:0}
+.star b{position:absolute;right:-6px;top:-8px;background:#c0392b;color:#fff;border-radius:9px;font:700 11px/16px sans-serif;min-width:16px;text-align:center;padding:0 3px}
+.lbl{position:absolute;background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:3px;padding:0 5px;font:12px/18px "Noto Sans TC","Microsoft JhengHei",sans-serif;white-space:nowrap;pointer-events:none}
+.leaflet-popup-content{max-height:50vh;overflow:auto}
+@media(max-width:700px){body{grid-template-columns:1fr;height:auto}main{height:70vh}}
+</style>
+</head>
+<body>
+<aside>
+<h1>透析院所地圖工具</h1>
+<h2>抓取與下載</h2>
+<button id="run">更新院所資料</button>
+<p id="status" role="status"></p>
+<label>縣市(Ctrl可複選)<select id="city" multiple></select></label>
+<label>行政區(不選代表全部)<select id="dist" multiple></select></label>
+<button id="dl" disabled>下載CSV</button>
+<h2>匯入KML</h2>
+<label><input id="kml" type="file" accept=".kml" multiple></label>
+<p id="mapStatus" role="status">選擇KML檔</p>
+</aside>
+<main>
+<div class="tools"><button id="toggle" aria-expanded="true">收起篩選區</button><button id="shot">下載地圖截圖</button></div>
+<div id="map"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let rows = [];
+const picked = s => [...s.selectedOptions].map(o => o.value);
+
+function fill(select, items){
+  const old = new Set(picked(select));
+  select.replaceChildren(...items.map(([v,t]) => new Option(t, v, false, old.has(v))));
+}
+function filtered(){
+  const c = picked($('city')), d = picked($('dist'));
+  return rows.filter(r => c.includes(r.city) && (!d.length || d.includes(r.city+'|'+r.district)));
+}
+function refresh(){
+  const c = picked($('city'));
+  fill($('dist'), [...new Set(rows.filter(r => c.includes(r.city) && r.district)
+    .map(r => r.city+'|'+r.district))].sort().map(v => [v, v.replace('|',' ')]));
+  count();
+}
+function count(){
+  const n = filtered().length;
+  $('dl').disabled = !n;
+  $('status').textContent = rows.length ? `共 ${rows.length} 筆，已選 ${n} 筆` : '尚無資料，請先更新。';
+}
+function setData(data){
+  rows = data;
+  fill($('city'), [...new Set(rows.map(r => r.city).filter(Boolean))].map(v => [v,v]));
+  refresh();
+}
+$('city').onchange = refresh;
+$('dist').onchange = count;
+
+$('run').onclick = async () => {
+  $('run').disabled = true;
+  $('status').textContent = '更新中，可能需要幾分鐘…';
+  try{
+    const res = await fetch('/api/scrape', {method:'POST', headers:{'X-Requested-With':'tsn'}});
+    const body = await res.json();
+    if(!res.ok) throw new Error(body.error);
+    setData(body);
+  }catch(e){ $('status').textContent = '更新失敗：' + e.message; }
+  $('run').disabled = false;
+};
+
+$('dl').onclick = () => {
+  const q = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g,'""') + '"';
+  const keys = ['name','address','city','district'];
+  const csv = '\ufeff' + [keys, ...filtered().map(r => keys.map(k => r[k]))]
+    .map(line => line.map(q).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
+  a.download = '透析院所.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+/* ---------- 地圖 ---------- */
+const STAR = 'M0-12 3-4 11-4 5 2 7 10 0 5-7 10-5 2-11-4-3-4Z';
+const FONT = '12px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+const map = L.map('map').setView([23.7, 121], 8);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, crossOrigin: true,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+map.createPane('labels').style.zIndex = 640;
+const layer = L.featureGroup().addTo(map);
+const labelPane = map.getPane('labels');
+const ruler = document.createElement('canvas').getContext('2d');
+ruler.font = FONT;
+let sites = [], placed = [], pending = 0;
+
+const starIcon = n => L.divIcon({className:'star', iconSize:[24,24], iconAnchor:[12,12],
+  html:'<svg width="24" height="24" viewBox="-12 -13 24 24"><path d="'+STAR+'" fill="#fff3a3" stroke="#a08a20" stroke-width="1.5"/></svg>'
+    + (n > 1 ? '<b>'+n+'</b>' : '')});
+
+const text = (el, tag) => el.getElementsByTagNameNS('*', tag)[0]?.textContent.trim() || '';
+function details(pm){
+  const lines = [text(pm,'name'), text(pm,'address'),
+    new DOMParser().parseFromString(text(pm,'description').replace(/<br\s*\/?>/gi,'\n'),'text/html').body.textContent];
+  for(const d of pm.getElementsByTagNameNS('*','Data')) lines.push(d.getAttribute('name')+'：'+text(d,'value'));
+  for(const d of pm.getElementsByTagNameNS('*','SimpleData')) lines.push(d.getAttribute('name')+'：'+d.textContent);
+  const div = document.createElement('div');
+  div.style.whiteSpace = 'pre-line';
+  div.textContent = lines.filter(Boolean).join('\n');
+  return div;
+}
+function popupOf(items){
+  const box = document.createElement('div');
+  if(items.length > 1){
+    const h = document.createElement('strong');
+    h.textContent = `此位置共 ${items.length} 間`;
+    box.append(h);
+  }
+  items.forEach((it, i) => {
+    if(i || items.length > 1) box.append(document.createElement('hr'));
+    box.append(details(it.pm));
+  });
+  return box;
+}
+function hoverOf(items){
+  const box = document.createElement('div');
+  box.style.whiteSpace = 'pre-line';
+  const shown = items.slice(0, 12).map(i => i.name);
+  if(items.length > shown.length) shown.push(`…另有 ${items.length - shown.length} 間`);
+  box.textContent = (items.length > 1 ? `此位置共 ${items.length} 間\n` : '') + shown.join('\n');
+  return box;
+}
+
+/* 標籤配置：依序嘗試右、左、上、下，與星星或已放置標籤重疊就換位置，全都不行則隱藏（滑過星星仍可看名稱） */
+const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+function layout(){
+  pending = 0;
+  labelPane.replaceChildren();
+  placed = [];
+  const view = map.getBounds().pad(0.05);
+  const vis = sites.filter(s => view.contains(s.ll)).map(s => ({s, p: map.latLngToLayerPoint(s.ll)}));
+  const stars = vis.map(v => ({x: v.p.x - 12, y: v.p.y - 12, w: 24, h: 24}));
+  vis.sort((a, b) => b.s.items.length - a.s.items.length);
+  const frag = document.createDocumentFragment(), boxes = [];
+  for(const {s, p} of vis){
+    const w = Math.ceil(ruler.measureText(s.label).width) + 12, h = 20;
+    const cands = [[p.x+14, p.y-h/2], [p.x-14-w, p.y-h/2], [p.x-w/2, p.y-14-h], [p.x-w/2, p.y+14]];
+    for(const [x, y] of cands){
+      const r = {x, y, w, h};
+      if(boxes.some(b => hit(r, b)) || stars.some(b => hit(r, b))) continue;
+      boxes.push(r); placed.push({...r, text: s.label});
+      const d = document.createElement('div');
+      d.className = 'lbl'; d.textContent = s.label;
+      d.style.cssText = `left:${x}px;top:${y}px;height:${h}px`;
+      frag.append(d);
+      break;
+    }
+  }
+  labelPane.append(frag);
+}
+const queue = () => { if(!pending) pending = requestAnimationFrame(layout); };
+map.on('zoomend moveend resize', queue);
+
+$('kml').onchange = async e => {
+  layer.clearLayers(); sites = [];
+  const groups = new Map();
+  let skipped = 0, total = 0;
+  for(const file of e.target.files){
+    const xml = new DOMParser().parseFromString(await file.text(), 'application/xml');
+    if(xml.querySelector('parsererror')) { skipped++; continue; }
+    for(const pm of xml.getElementsByTagNameNS('*','Placemark')){
+      const point = pm.getElementsByTagNameNS('*','Point')[0];
+      const [lng,lat] = (point ? text(point,'coordinates') : '').split(',').map(parseFloat);
+      if(!Number.isFinite(lat) || !Number.isFinite(lng)) { skipped++; continue; }
+      const key = lat.toFixed(5) + ',' + lng.toFixed(5);
+      if(!groups.has(key)) groups.set(key, {ll: L.latLng(lat, lng), items: []});
+      groups.get(key).items.push({name: text(pm,'name') || '未命名', pm});
+      total++;
+    }
+  }
+  for(const s of groups.values()){
+    s.label = s.items[0].name;
+    L.marker(s.ll, {icon: starIcon(s.items.length), title: ''})
+      .bindTooltip(hoverOf(s.items), {direction:'top', offset:[0,-12]})
+      .bindPopup(popupOf(s.items), {maxWidth: 320})
+      .addTo(layer);
+    sites.push(s);
+  }
+  if(sites.length) map.fitBounds(layer.getBounds(), {maxZoom:16});
+  layout();
+  $('mapStatus').textContent = `已顯示 ${total} 間，位置 ${sites.length} 處` + (skipped ? `，略過 ${skipped} 個無法讀取的項目` : '');
+};
+
+/* ---------- 收起側欄 ---------- */
+$('toggle').onclick = () => {
+  const c = document.body.classList.toggle('collapsed');
+  $('toggle').textContent = c ? '展開篩選區' : '收起篩選區';
+  $('toggle').setAttribute('aria-expanded', String(!c));
+  map.invalidateSize();
+};
+
+/* ---------- 截圖：把目前畫面的圖磚、星星、標籤畫到 canvas ---------- */
+$('shot').onclick = () => {
+  const el = $('map'), box = el.getBoundingClientRect(), k = window.devicePixelRatio || 1;
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(box.width * k); cv.height = Math.round(box.height * k);
+  const g = cv.getContext('2d');
+  g.scale(k, k);
+  g.fillStyle = '#ddd'; g.fillRect(0, 0, box.width, box.height);
+  for(const t of el.querySelectorAll('img.leaflet-tile-loaded')){
+    const r = t.getBoundingClientRect();
+    g.drawImage(t, r.left - box.left, r.top - box.top, r.width, r.height);
+  }
+  const off = L.DomUtil.getPosition(map.getPane('mapPane'));
+  const star = new Path2D(STAR);
+  g.lineWidth = 1.5; g.strokeStyle = '#a08a20'; g.fillStyle = '#fff3a3';
+  for(const s of sites){
+    const p = map.latLngToContainerPoint(s.ll);
+    if(p.x < -20 || p.y < -20 || p.x > box.width + 20 || p.y > box.height + 20) continue;
+    g.save(); g.translate(p.x, p.y); g.fill(star); g.stroke(star); g.restore();
+    if(s.items.length > 1){
+      g.fillStyle = '#c0392b'; g.beginPath(); g.arc(p.x + 12, p.y - 10, 8, 0, 7); g.fill();
+      g.fillStyle = '#fff'; g.font = 'bold 11px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(s.items.length, p.x + 12, p.y - 10);
+      g.fillStyle = '#fff3a3'; g.textAlign = 'start';
+    }
+  }
+  g.font = FONT; g.textBaseline = 'middle';
+  for(const b of placed){
+    const x = b.x + off.x, y = b.y + off.y;
+    g.fillStyle = 'rgba(255,255,255,.92)'; g.strokeStyle = '#c5dadc'; g.lineWidth = 1;
+    g.fillRect(x, y, b.w, b.h); g.strokeRect(x + .5, y + .5, b.w - 1, b.h - 1);
+    g.fillStyle = '#17343b'; g.fillText(b.text, x + 6, y + b.h / 2 + 1);
+  }
+  g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '11px sans-serif'; g.textAlign = 'right';
+  const credit = '© OpenStreetMap contributors';
+  g.fillRect(box.width - g.measureText(credit).width - 10, box.height - 17, g.measureText(credit).width + 10, 17);
+  g.fillStyle = '#333'; g.fillText(credit, box.width - 5, box.height - 8);
+  cv.toBlob(b => {
+    if(!b) return alert('截圖失敗');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b); a.download = '地圖截圖.png'; a.click();
+    URL.revokeObjectURL(a.href);
+  });
+};
+
+fetch('/api/data').then(r => r.json()).then(setData)
+  .catch(() => $('status').textContent = '無法連到後端，請用 python app.py 開啟網站。');
+</script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+# 透析院所地圖工具
+
+從[台灣腎臟醫學會透析院所查詢](https://www.tsn.org.tw/hemodialysis_search.html)抓取全台院所的名稱與地址，
+依縣市、行政區篩選並下載 CSV；也可匯入 KML，在 OpenStreetMap 上顯示院所位置。
+
+## 功能
+
+- 一鍵執行爬蟲，抓取全台院所的名稱與地址，並拆出縣市、行政區
+- 縣市、行政區可複選，下載成 CSV
+- 匯入 KML：以淡黃色星星標示，旁邊顯示名稱
+  - 同一座標有多間院所時，合併成一顆星星並標示數量，滑過可看全部名稱
+  - 標籤自動避開星星與其他標籤，放不下的會隱藏
+- 篩選區可收起，地圖可下載目前畫面的 PNG 截圖
+
+## 快速開始
+
+需要 Python 3.9 以上。
+
+```bash
+pip install -r requirements.txt
+python app.py
+```
+
+開啟 <http://127.0.0.1:5000>，按「更新院所資料」（需要幾分鐘）。
+
+## 專案結構
+
+```
+app.py            Flask 後端：提供網頁、讀取資料、執行爬蟲
+tsn_scraper.py    爬蟲，輸出 institutes.json 與 institutes.csv
+static/index.html 前端（Leaflet + OpenStreetMap）
+```
+
+## 注意事項
+
+- KML 的地點需要有 `Point` 座標；只有地址的項目會略過。不支援 KMZ。
+- 網站為本機使用設計，不建議直接對外公開。
+- 爬蟲每頁間隔 1.5 秒。資料來源為台灣腎臟醫學會，請遵守該網站的使用規範，
+  公開或商業使用前請先洽詢學會。
+- 地圖底圖為 OpenStreetMap，請遵守其
+  [圖磚使用政策](https://operations.osmfoundation.org/policies/tiles/)。
+- 網站改版時爬蟲可能失效；抓到的筆數過少時，程式會停止並保留舊檔。
+
+## 授權
+
+本專案以 [MIT License](LICENSE) 授權。
+
+作者：chen wei wu
