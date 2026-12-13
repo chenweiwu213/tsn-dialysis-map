@@ -22,6 +22,12 @@ main{position:relative;min-height:0}#map{height:100%}
 .star b{position:absolute;right:-6px;top:-8px;background:#c0392b;color:#fff;border-radius:9px;font:700 11px/16px sans-serif;min-width:16px;text-align:center;padding:0 3px}
 .lbl{position:absolute;background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:3px;padding:0 5px;font:12px/18px "Noto Sans TC","Microsoft JhengHei",sans-serif;white-space:nowrap;pointer-events:none}
 .leaflet-popup-content{max-height:50vh;overflow:auto}
+[hidden]{display:none!important}
+#distWrap{max-height:320px;overflow:auto;border:1px solid var(--line);background:#fff;margin:8px 0}
+#distTable{width:100%;border-collapse:collapse;font-size:13px}
+#distTable th,#distTable td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:left}
+#distTable th{position:sticky;top:0;background:#e4f0f1}
+#distTable .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 @media(max-width:700px){body{grid-template-columns:1fr;height:auto}main{height:70vh}}
 </style>
 </head>
@@ -36,6 +42,14 @@ main{position:relative;min-height:0}#map{height:100%}
 <h2>匯入 KML</h2>
 <label><input id="kml" type="file" accept=".kml" multiple></label>
 <p id="mapStatus" role="status">選擇KML檔</p>
+<h2>距離計算</h2>
+<label>基準點(匯入 KML 後可選)<select id="base" size="6" disabled></select></label>
+<button id="calc" disabled>計算直線距離</button>
+<p id="distStatus" role="status"></p>
+<div id="distWrap" hidden>
+<table id="distTable"><thead><tr><th>#</th><th>院所名稱</th><th class="num">距離 (km)</th></tr></thead><tbody></tbody></table>
+</div>
+<button id="dlDist" hidden>下載距離表 CSV</button>
 </aside>
 <main>
 <div class="tools"><button id="toggle" aria-expanded="true">收起篩選區</button><button id="shot">下載地圖截圖</button></div>
@@ -73,16 +87,18 @@ function setData(data){
 $('city').onchange = refresh;
 $('dist').onchange = count;
 
-$('dl').onclick = () => {
+function saveCsv(file, lines){
   const q = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g,'""') + '"';
-  const keys = ['name','address','city','district'];
-  const csv = '\ufeff' + [keys, ...filtered().map(r => keys.map(k => r[k]))]
-    .map(line => line.map(q).join(',')).join('\r\n');
+  const csv = '\ufeff' + lines.map(line => line.map(q).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
-  a.download = '透析院所.csv';
+  a.download = file;
   a.click();
   URL.revokeObjectURL(a.href);
+}
+$('dl').onclick = () => {
+  const keys = ['name','address','city','district'];
+  saveCsv('透析院所.csv', [keys, ...filtered().map(r => keys.map(k => r[k]))]);
 };
 
 /* ---------- 地圖 ---------- */
@@ -98,7 +114,7 @@ const layer = L.featureGroup().addTo(map);
 const labelPane = map.getPane('labels');
 const ruler = document.createElement('canvas').getContext('2d');
 ruler.font = FONT;
-let sites = [], placed = [], pending = 0;
+let sites = [], placed = [], pending = 0, places = [];
 
 const starIcon = n => L.divIcon({className:'star', iconSize:[24,24], iconAnchor:[12,12],
   html:'<svg width="24" height="24" viewBox="-12 -13 24 24"><path d="'+STAR+'" fill="#fff3a3" stroke="#a08a20" stroke-width="1.5"/></svg>'
@@ -168,7 +184,7 @@ const queue = () => { if(!pending) pending = requestAnimationFrame(layout); };
 map.on('zoomend moveend resize', queue);
 
 $('kml').onchange = async e => {
-  layer.clearLayers(); sites = [];
+  layer.clearLayers(); sites = []; places = [];
   const groups = new Map();
   let skipped = 0, total = 0;
   for(const file of e.target.files){
@@ -180,7 +196,11 @@ $('kml').onchange = async e => {
       if(!Number.isFinite(lat) || !Number.isFinite(lng)) { skipped++; continue; }
       const key = lat.toFixed(5) + ',' + lng.toFixed(5);
       if(!groups.has(key)) groups.set(key, {ll: L.latLng(lat, lng), items: []});
-      groups.get(key).items.push({name: text(pm,'name') || '未命名', pm});
+      const name = text(pm,'name') || '未命名';
+      groups.get(key).items.push({name, pm});
+      const desc = new DOMParser().parseFromString(text(pm,'description').replace(/<br\s*\/?>/gi,'\n'),'text/html').body.textContent;
+      const address = text(pm,'address') || (desc.match(/地址[：:]\s*(.+)/) || [])[1]?.trim() || '';
+      places.push({name, address, lat, lng});
       total++;
     }
   }
@@ -194,7 +214,61 @@ $('kml').onchange = async e => {
   }
   if(sites.length) map.fitBounds(layer.getBounds(), {maxZoom:16});
   layout();
+  fillBase();
   $('mapStatus').textContent = `已顯示 ${total} 間，位置 ${sites.length} 處` + (skipped ? `，略過 ${skipped} 個無法讀取的項目` : '');
+};
+
+/* ---------- 距離計算(球面直線距離,Haversine) ---------- */
+let distRows = [], distBase = null;
+const rad = d => d * Math.PI / 180;
+function haversine(a, b){
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2
+    + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function resetDist(){
+  distRows = []; distBase = null;
+  $('distTable').tBodies[0].replaceChildren();
+  $('distWrap').hidden = $('dlDist').hidden = true;
+  $('distStatus').textContent = '';
+}
+function fillBase(){
+  const cnt = new Map();
+  places.forEach(p => cnt.set(p.name, (cnt.get(p.name) || 0) + 1));
+  $('base').replaceChildren(...places.map((p, i) =>
+    new Option(cnt.get(p.name) > 1 && p.address ? `${p.name}(${p.address})` : p.name, i)));
+  $('base').disabled = $('calc').disabled = places.length < 2;
+  resetDist();
+  if(places.length === 1) $('distStatus').textContent = '至少需要 2 個地點才能計算距離';
+}
+$('base').onchange = resetDist;
+$('calc').onclick = () => {
+  const i = $('base').selectedIndex;
+  if(i < 0){ $('distStatus').textContent = '請先選擇基準點'; return; }
+  distBase = places[i];
+  distRows = places.filter((_, j) => j !== i)
+    .map(p => ({name: p.name, address: p.address, km: haversine(distBase, p)}))
+    .sort((a, b) => a.km - b.km);
+  $('distTable').tBodies[0].replaceChildren(...distRows.map((r, n) => {
+    const tr = document.createElement('tr');
+    const cells = [n + 1, r.name, r.km.toFixed(3)].map((v, c) => {
+      const td = document.createElement('td');
+      td.textContent = v;
+      if(c === 1 && r.address) td.title = r.address;
+      if(c === 2) td.className = 'num';
+      return td;
+    });
+    tr.append(...cells);
+    return tr;
+  }));
+  $('distStatus').textContent = `基準點:${distBase.name};共 ${distRows.length} 筆(直線距離,由近到遠)`;
+  $('distWrap').hidden = $('dlDist').hidden = false;
+};
+$('dlDist').onclick = () => {
+  if(!distBase) return;
+  saveCsv(`距離_${distBase.name.replace(/[\\/:*?"<>|]/g, '_')}.csv`,
+    [['基準點','院所名稱','地址','直線距離(km)'],
+     ...distRows.map(r => [distBase.name, r.name, r.address, r.km.toFixed(3)])]);
 };
 
 /* ---------- 收起側欄 ---------- */
